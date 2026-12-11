@@ -1,0 +1,72 @@
+target:
+  catalog: workspace
+  schema: property
+  volume: landing
+
+attribution: >
+  Contains HM Land Registry data © Crown copyright and database right.
+  Licensed under the Open Government Licence v3.0.
+
+sources:
+  - name: ppd_yearly
+    description: HM Land Registry Price Paid Data, one file per calendar year (historical backfill)
+    enabled: true
+    extract:
+      type: http
+      url_template: "https://price-paid-data.publicdata.landregistry.gov.uk/pp-{year}.csv"
+      years: [2023, 2024, 2025]
+      cadence: annual
+    format: csv
+    header: false
+    columns:
+      - {name: transaction_id,    type: string}
+      - {name: price,             type: int}
+      - {name: date_of_transfer,  type: timestamp}
+      - {name: postcode,          type: string}
+      - {name: property_type,     type: string}
+      - {name: old_new,           type: string}
+      - {name: duration,          type: string}
+      - {name: paon,              type: string}
+      - {name: saon,              type: string}
+      - {name: street,            type: string}
+      - {name: locality,          type: string}
+      - {name: town_city,         type: string}
+      - {name: district,          type: string}
+      - {name: county,            type: string}
+      - {name: ppd_category,      type: string}
+      - {name: record_status,     type: string}
+    bronze_table: workspace.property.bronze_ppd
+    merge_keys: [transaction_id]
+    change_flag: record_status
+    quality_rules:
+      - {name: price_positive,      expr: "price > 0"}
+      - {name: valid_date,          expr: "date_of_transfer IS NOT NULL"}
+      - {name: has_transaction_id,  expr: "transaction_id IS NOT NULL"}
+      - {name: property_type_known, expr: "property_type IN ('D','S','T','F','O')"}
+      - {name: postcode_present,    expr: "postcode IS NOT NULL AND length(trim(postcode)) > 0"}
+
+  - name: ppd_monthly
+    description: Monthly Price Paid update with new, changed (C) and deleted (D) records
+    enabled: true
+    extract:
+      type: http
+      url: "https://price-paid-data.publicdata.landregistry.gov.uk/pp-monthly-update-new-version.csv"
+      filename: pp-monthly-update-new-version.csv
+      cadence: monthly
+    format: csv
+    header: false
+    columns_from: ppd_yearly
+    bronze_table: workspace.property.bronze_ppd
+    merge_keys: [transaction_id]
+    change_flag: record_status
+    quality_rules_from: ppd_yearly
+
+  - name: ons_hpi
+    description: ONS UK House Price Index by region
+    enabled: false
+  - name: boe_bank_rate
+    description: Bank of England official Bank Rate history
+    enabled: false
+  - name: epc_certificates
+    description: Energy Performance Certificates (free API key required)
+    enabled: false
