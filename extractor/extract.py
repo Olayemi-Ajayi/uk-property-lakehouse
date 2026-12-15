@@ -1,12 +1,21 @@
-"""Milestone 0 extractor: external source -> staging -> Unity Catalog Volume.
+"""Extractor: external source -> staging -> Unity Catalog Volume.
+
+Reads config/sources.yml, downloads each enabled source over HTTP, and uploads the raw
+file to the landing Volume as:
+
+    /Volumes/<catalog>/<schema>/<volume>/<source>/load_date=YYYY-MM-DD/<filename>
+
+A per-source manifest (<volume>/_manifest/<source>.json) records the ETag, Last-Modified,
+size and SHA-256 of what was landed, so re-runs skip files that have not changed.
+The config itself is published to <volume>/_config/sources.yml so notebooks read the
+same definitions.
 
 Usage:
     python extractor/extract.py --source all
     python extractor/extract.py --source ppd_yearly --years 2024 2025
     python extractor/extract.py --source ppd_monthly --dry-run     # download only, no upload
 
-Auth for upload comes from the environment (DATABRICKS_HOST, DATABRICKS_TOKEN), which the
-Databricks SDK reads automatically.
+Auth for upload comes from the Databricks SDK (browser login via the CLI, or environment).
 """
 from __future__ import annotations
 
@@ -29,7 +38,7 @@ CHUNK = 1024 * 1024  # 1 MiB
 
 
 def load_config(path: Path) -> dict:
-    with path.open() as fh:
+    with path.open(encoding="utf-8-sig") as fh:
         return yaml.safe_load(fh)
 
 
@@ -79,6 +88,13 @@ def get_client():
     from databricks.sdk import WorkspaceClient  # imported lazily so --dry-run needs no SDK
 
     return WorkspaceClient()
+
+
+def publish_config(client, cfg_path: Path, vol: str) -> None:
+    """Copy sources.yml into the Volume so notebooks read the same config."""
+    with cfg_path.open("rb") as fh:
+        client.files.upload(f"{vol}/_config/sources.yml", fh, overwrite=True)
+    LOG.info("published config to %s/_config/sources.yml", vol)
 
 
 def read_manifest(client, vol: str, source: str) -> dict:
@@ -158,6 +174,9 @@ def main() -> int:
             return 2
 
     client = None if args.dry_run else get_client()
+    if client:
+        publish_config(client, args.config, volume_root(cfg))
+
     failures = 0
     for source in sources:
         try:

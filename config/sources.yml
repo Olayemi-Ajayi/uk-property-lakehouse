@@ -4,7 +4,7 @@ target:
   volume: landing
 
 attribution: >
-  Contains HM Land Registry data © Crown copyright and database right.
+  Contains HM Land Registry data (c) Crown copyright and database right.
   Licensed under the Open Government Licence v3.0.
 
 sources:
@@ -17,6 +17,7 @@ sources:
       years: [2023, 2024, 2025]
       cadence: annual
     format: csv
+    file_glob: "pp-*.csv"
     header: false
     columns:
       - {name: transaction_id,    type: string}
@@ -54,6 +55,7 @@ sources:
       filename: pp-monthly-update-new-version.csv
       cadence: monthly
     format: csv
+    file_glob: "pp-*.csv"
     header: false
     columns_from: ppd_yearly
     bronze_table: workspace.property.bronze_ppd
