@@ -63,12 +63,23 @@ sources:
     change_flag: record_status
     quality_rules_from: ppd_yearly
 
-  - name: ons_hpi
-    description: ONS UK House Price Index by region
-    enabled: false
   - name: boe_bank_rate
     description: Bank of England official Bank Rate history
     enabled: false
   - name: epc_certificates
     description: Energy Performance Certificates (free API key required)
     enabled: false
+  - name: uk_hpi
+    description: UK House Price Index full file (monthly snapshot, revised each month)
+    enabled: true
+    extract:
+      type: http
+      url_template_monthly: "https://publicdata.landregistry.gov.uk/market-trend-data/house-price-index-data/UK-HPI-full-file-{yyyy_mm}.csv"
+      filename_template: "UK-HPI-full-file-{yyyy_mm}.csv"
+      probe_months: 6
+      cadence: monthly
+    format: csv
+    file_glob: "UK-HPI-full-file-*.csv"
+    header: true
+    infer_schema_from_header: true
+    bronze_table: workspace.property.bronze_hpi

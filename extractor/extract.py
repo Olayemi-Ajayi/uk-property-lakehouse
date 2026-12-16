@@ -47,9 +47,28 @@ def volume_root(cfg: dict) -> str:
     return f"/Volumes/{t['catalog']}/{t['schema']}/{t['volume']}"
 
 
+def resolve_latest_monthly(url_template: str, months_back: int = 6) -> tuple[str, str]:
+    """Probe backwards from this month for the newest published monthly file."""
+    now = datetime.now(timezone.utc)
+    year, month = now.year, now.month
+    for _ in range(months_back + 1):
+        ym = f"{year}-{month:02d}"
+        url = url_template.format(yyyy_mm=ym)
+        resp = requests.head(url, allow_redirects=True, timeout=60)
+        if resp.status_code == 200:
+            return url, ym
+        month -= 1
+        if month == 0:
+            month, year = 12, year - 1
+    raise RuntimeError(f"no published file found in the last {months_back} months: {url_template}")
+
+
 def build_jobs(source: dict, years: list[int] | None) -> list[dict]:
     """Expand a source definition into concrete (url, filename) download jobs."""
     ext = source["extract"]
+    if "url_template_monthly" in ext:
+        url, ym = resolve_latest_monthly(ext["url_template_monthly"], ext.get("probe_months", 6))
+        return [{"url": url, "filename": ext["filename_template"].format(yyyy_mm=ym), "key": ym}]
     if "url_template" in ext:
         chosen = years or ext["years"]
         return [
