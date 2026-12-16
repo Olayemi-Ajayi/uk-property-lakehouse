@@ -88,3 +88,14 @@ display(spark.sql("""
     WHERE lower(region_name) RLIKE 'bournemouth|poole|rhondda|telford|wrekin|glamorgan|scilly|richmond'
     ORDER BY region_name
 """))
+
+# COMMAND ----------
+
+display(spark.sql("""
+SELECT round(percentile_approx(paid_vs_hpi_ratio, 0.05), 2) AS p05,
+       round(percentile_approx(paid_vs_hpi_ratio, 0.50), 2) AS median,
+       round(percentile_approx(paid_vs_hpi_ratio, 0.95), 2) AS p95,
+       count(*) AS district_months
+FROM workspace.property.gold_price_vs_hpi
+WHERE hpi_average_price IS NOT NULL AND sales >= 20
+"""))
