@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Lint
+        run: ruff check extractor tests
+      - name: Unit tests
+        run: pytest -q
+
+  dbt-parse:
+    runs-on: ubuntu-latest
+    env:
+      # Placeholders only: parsing does not connect to Databricks.
+      DBT_DATABRICKS_HOST: example.cloud.databricks.com
+      DBT_DATABRICKS_HTTP_PATH: /sql/1.0/warehouses/placeholder
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dbt
+        run: pip install dbt-databricks
+      - name: Parse dbt project
+        run: dbt parse --project-dir dbt_project --profiles-dir dbt_project
