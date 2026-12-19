@@ -1,5 +1,7 @@
 # UK Property Market Lakehouse
 
+![CI](https://github.com/Olayemi-Ajayi/uk-property-lakehouse/actions/workflows/ci.yml/badge.svg)
+
 Incremental lakehouse pipeline on Databricks (Free Edition) built on HM Land Registry
 Price Paid Data: Python extractor, Auto Loader bronze layer, silver layer with data quality,
 quarantine, soft deletes and delete tombstones.
