@@ -1,0 +1,21 @@
+version: 2
+
+models:
+  - name: fct_price_vs_hpi
+    description: Monthly sales per local authority compared with the UK HPI average price
+    columns:
+      - name: district_name
+        data_tests: [not_null]
+      - name: month_start
+        data_tests: [not_null]
+      - name: sales
+        data_tests: [not_null]
+
+  - name: fct_price_vs_hpi_by_type
+    description: Like-for-like comparison by property type and new-build flag
+    columns:
+      - name: property_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['D', 'S', 'T', 'F']

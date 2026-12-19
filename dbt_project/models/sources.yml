@@ -1,0 +1,12 @@
+version: 2
+
+sources:
+  - name: property
+    database: workspace
+    schema: property
+    description: Silver tables built by the Databricks notebooks
+    tables:
+      - name: silver_ppd
+        description: One row per Land Registry transaction, soft deletes flagged
+      - name: silver_hpi
+        description: UK House Price Index, latest snapshot per area and month

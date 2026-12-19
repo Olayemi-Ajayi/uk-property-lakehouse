@@ -2,3 +2,7 @@ data/
 __pycache__/
 .venv/
 .env
+
+dbt_project/target/
+dbt_project/logs/
+dbt_project/dbt_packages/
