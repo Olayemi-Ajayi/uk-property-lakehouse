@@ -99,3 +99,48 @@ SELECT round(percentile_approx(paid_vs_hpi_ratio, 0.05), 2) AS p05,
 FROM workspace.property.gold_price_vs_hpi
 WHERE hpi_average_price IS NOT NULL AND sales >= 20
 """))
+
+# COMMAND ----------
+
+spark.sql("""
+CREATE OR REPLACE TABLE workspace.property.gold_price_vs_hpi_by_type AS
+WITH s AS (
+  SELECT upper(trim(district))         AS district_name,
+         trunc(transfer_date, 'MM')    AS month_start,
+         property_type,
+         coalesce(is_new_build, false) AS is_new_build,
+         count(*)                      AS sales,
+         avg(price)                    AS avg_price,
+         percentile_approx(price, 0.5) AS median_price
+  FROM workspace.property.silver_ppd
+  WHERE NOT is_deleted AND transfer_date IS NOT NULL
+    AND ppd_category = 'A' AND property_type IN ('D','S','T','F')
+  GROUP BY 1, 2, 3, 4
+)
+SELECT *, round(try_divide(avg_price, hpi_type_price), 3) AS paid_vs_hpi_ratio
+FROM (
+  SELECT k.district_name, k.month_start, k.area_code, s.property_type, s.is_new_build,
+         s.sales, s.avg_price, s.median_price,
+         CASE s.property_type
+           WHEN 'D' THEN h.detachedprice
+           WHEN 'S' THEN h.semidetachedprice
+           WHEN 'T' THEN h.terracedprice
+           WHEN 'F' THEN h.flatprice
+         END AS hpi_type_price
+  FROM s
+  JOIN (SELECT district_name, month_start, area_code
+        FROM workspace.property.gold_price_vs_hpi
+        WHERE area_code IS NOT NULL) k
+    ON s.district_name = k.district_name AND s.month_start = k.month_start
+  JOIN workspace.property.silver_hpi h
+    ON h.area_code = k.area_code AND h.month_start = k.month_start
+)
+""")
+
+display(spark.sql("""
+SELECT property_type, is_new_build, count(*) AS district_months,
+       round(percentile_approx(paid_vs_hpi_ratio, 0.5), 2) AS median_ratio
+FROM workspace.property.gold_price_vs_hpi_by_type
+WHERE sales >= 10 AND hpi_type_price IS NOT NULL
+GROUP BY ALL ORDER BY 1, 2
+"""))
