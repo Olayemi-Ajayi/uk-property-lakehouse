@@ -1,0 +1,12 @@
+bundle:
+  name: uk_property_lakehouse
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://dbc-ccca9975-fef4.cloud.databricks.com

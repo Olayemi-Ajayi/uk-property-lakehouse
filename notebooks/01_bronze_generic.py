@@ -1,4 +1,12 @@
 # Databricks notebook source
+# MAGIC %md
+# MAGIC # 01 Bronze: config-driven ingestion
+# MAGIC Reads `sources.yml` from the Volume (published by the extractor) and loads every enabled
+# MAGIC source with Auto Loader. Bronze keeps all columns as text. Safe to re-run: checkpoints
+# MAGIC make it incremental.
+
+# COMMAND ----------
+
 import yaml
 from pyspark.sql import functions as F
 
@@ -14,12 +22,12 @@ print("Enabled sources:", [s["name"] for s in ENABLED])
 
 # COMMAND ----------
 
-spark.sql(f"DROP TABLE IF EXISTS {CATALOG}.{SCHEMA}.bronze_ppd")
-dbutils.fs.rm(f"{LANDING}/_checkpoints/bronze_ppd", True)   # old notebook's checkpoint
-dbutils.fs.rm(f"{LANDING}/_checkpoints/bronze", True)       # new layout
-dbutils.fs.rm(f"{LANDING}/_checkpoints/silver_ppd", True)   # silver reads bronze, so reset it too
+def has_files(name: str) -> bool:
+    try:
+        return len(dbutils.fs.ls(f"{LANDING}/{name}")) > 0
+    except Exception:
+        return False
 
-# COMMAND ----------
 
 def ingest_source(src: dict) -> None:
     name = src["name"]
@@ -59,7 +67,10 @@ def ingest_source(src: dict) -> None:
 
 
 for src in ENABLED:
-    ingest_source(src)
+    if has_files(src["name"]):
+        ingest_source(src)
+    else:
+        print(f"skipping {src['name']}: nothing landed yet")
 
 # COMMAND ----------
 
@@ -67,16 +78,4 @@ display(spark.sql(f"""
     SELECT _source_name, record_status, COUNT(*) AS rows
     FROM {CATALOG}.{SCHEMA}.bronze_ppd
     GROUP BY ALL ORDER BY 1, 2
-"""))
-
-# COMMAND ----------
-
-display(spark.sql(f"""
-    SELECT _source_name, _load_date, COUNT(*) AS rows
-    FROM {CATALOG}.{SCHEMA}.bronze_hpi GROUP BY ALL
-"""))
-display(spark.table(f"{CATALOG}.{SCHEMA}.bronze_hpi").limit(5))
-display(spark.sql(f"""
-    SELECT _source_name, record_status, COUNT(*) AS rows
-    FROM {CATALOG}.{SCHEMA}.bronze_ppd GROUP BY ALL ORDER BY 1, 2
 """))

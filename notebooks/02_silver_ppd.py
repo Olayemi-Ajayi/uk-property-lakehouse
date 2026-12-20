@@ -1,4 +1,13 @@
 # Databricks notebook source
+# MAGIC %md
+# MAGIC # 02 Silver: Price Paid Data
+# MAGIC Types the columns, applies data quality rules (hard rules quarantine, soft rules warn),
+# MAGIC records deletes in a tombstone table and merges changes into `silver_ppd`.
+# MAGIC Incremental and safe to re-run. Use `00_reset_rebuild` for a full rebuild.
+# MAGIC Set the `run_tests` widget to true to run the soft-delete and replay tests on clones.
+
+# COMMAND ----------
+
 from pyspark.sql import functions as F, Window
 
 CATALOG, SCHEMA = "workspace", "property"
@@ -30,13 +39,8 @@ WARNINGS = {
 
 # COMMAND ----------
 
-# Rebuild from bronze: drop old outputs and the stream checkpoint.
-for t in (SILVER, QUARANTINE, TOMBSTONES, f"{SILVER}_test", f"{TOMBSTONES}_test"):
-    spark.sql(f"DROP TABLE IF EXISTS {t}")
-dbutils.fs.rm(CHECKPOINT, True)
-
 spark.sql(f"""
-CREATE TABLE {SILVER} (
+CREATE TABLE IF NOT EXISTS {SILVER} (
   transaction_id STRING, price BIGINT, date_of_transfer TIMESTAMP, transfer_date DATE,
   postcode STRING, outward_code STRING, property_type STRING, is_new_build BOOLEAN,
   tenure STRING, paon STRING, saon STRING, street STRING, locality STRING,
@@ -46,7 +50,7 @@ CREATE TABLE {SILVER} (
 )""")
 
 spark.sql(f"""
-CREATE TABLE {QUARANTINE} (
+CREATE TABLE IF NOT EXISTS {QUARANTINE} (
   transaction_id STRING, price STRING, date_of_transfer STRING, postcode STRING,
   property_type STRING, old_new STRING, duration STRING, paon STRING, saon STRING,
   street STRING, locality STRING, town_city STRING, district STRING, county STRING,
@@ -57,7 +61,7 @@ CREATE TABLE {QUARANTINE} (
 
 # One row per deleted transaction: the latest delete we have ever seen for it.
 spark.sql(f"""
-CREATE TABLE {TOMBSTONES} (
+CREATE TABLE IF NOT EXISTS {TOMBSTONES} (
   transaction_id STRING, deleted_load_date STRING,
   deleted_ingested_at TIMESTAMP, _source_name STRING
 )""")
@@ -189,91 +193,42 @@ display(spark.sql(f"""
 
 # COMMAND ----------
 
-spark.sql(f"CREATE OR REPLACE TABLE {SILVER}_test DEEP CLONE {SILVER}")
-spark.sql(f"CREATE OR REPLACE TABLE {TOMBSTONES}_test DEEP CLONE {TOMBSTONES}")
+# Optional tests on clones of the real tables. Off by default so scheduled runs skip them.
+dbutils.widgets.text("run_tests", "false")
 
-tomb_id = spark.table(TOMBSTONES).limit(1).collect()[0]["transaction_id"]
-live_id = spark.table(SILVER).filter("NOT is_deleted").limit(1).collect()[0]["transaction_id"]
+if dbutils.widgets.get("run_tests").lower() == "true":
+    spark.sql(f"CREATE OR REPLACE TABLE {SILVER}_test DEEP CLONE {SILVER}")
+    spark.sql(f"CREATE OR REPLACE TABLE {TOMBSTONES}_test DEEP CLONE {TOMBSTONES}")
 
-def fake_row(txn, status, load_date):
-    return (spark.table(BRONZE).limit(1)
-        .withColumn("transaction_id", F.lit(txn))
-        .withColumn("record_status", F.lit(status))
-        .withColumn("price", F.lit("100000"))
-        .withColumn("date_of_transfer", F.lit("2020-01-01 00:00"))
-        .withColumn("postcode", F.lit("AB1 2CD"))
-        .withColumn("property_type", F.lit("D"))
-        .withColumn("old_new", F.lit("N"))
-        .withColumn("duration", F.lit("F"))
-        .withColumn("_source_name", F.lit("ppd_yearly"))
-        .withColumn("_load_date", F.lit(load_date))
-        .withColumn("_ingested_at", F.current_timestamp()))
+    tomb_id = spark.table(TOMBSTONES).limit(1).collect()[0]["transaction_id"]
+    live_id = spark.table(SILVER).filter("NOT is_deleted").limit(1).collect()[0]["transaction_id"]
 
-REAL = (SILVER, TOMBSTONES)
-SILVER, TOMBSTONES = f"{SILVER}_test", f"{TOMBSTONES}_test"
-try:
-    # Test A: an OLDER file tries to re-insert a deleted transaction. Must be blocked.
-    process_batch(fake_row(tomb_id, "A", "2026-12-01"), 1)
-    # Test B: a NEWER delete arrives for a live transaction. Must soft-delete it.
-    process_batch(fake_row(live_id, "D", "2026-12-10"), 2)
-finally:
-    SILVER, TOMBSTONES = REAL
+    def fake_row(txn, status, load_date):
+        return (spark.table(BRONZE).limit(1)
+            .withColumn("transaction_id", F.lit(txn))
+            .withColumn("record_status", F.lit(status))
+            .withColumn("price", F.lit("100000"))
+            .withColumn("date_of_transfer", F.lit("2020-01-01 00:00"))
+            .withColumn("postcode", F.lit("AB1 2CD"))
+            .withColumn("property_type", F.lit("D"))
+            .withColumn("old_new", F.lit("N"))
+            .withColumn("duration", F.lit("F"))
+            .withColumn("_source_name", F.lit("ppd_yearly"))
+            .withColumn("_load_date", F.lit(load_date))
+            .withColumn("_ingested_at", F.current_timestamp()))
 
-display(spark.sql(f"SELECT COUNT(*) AS test_A_rows_resurrected FROM {SILVER}_test WHERE transaction_id = '{tomb_id}'"))
-display(spark.sql(f"SELECT transaction_id, is_deleted, deleted_at FROM {SILVER}_test WHERE transaction_id = '{live_id}'"))
+    REAL = (SILVER, TOMBSTONES)
+    SILVER, TOMBSTONES = f"{SILVER}_test", f"{TOMBSTONES}_test"
+    try:
+        # Test A: an OLDER file tries to re-insert a deleted transaction. Must be blocked.
+        process_batch(fake_row(tomb_id, "A", "2026-12-01"), 1)
+        # Test B: a NEWER delete arrives for a live transaction. Must soft-delete it.
+        process_batch(fake_row(live_id, "D", "2026-12-10"), 2)
+    finally:
+        SILVER, TOMBSTONES = REAL
 
-spark.sql(f"DROP TABLE IF EXISTS {SILVER}_test")
-spark.sql(f"DROP TABLE IF EXISTS {TOMBSTONES}_test")
+    display(spark.sql(f"SELECT COUNT(*) AS test_A_rows_resurrected FROM {SILVER}_test WHERE transaction_id = '{tomb_id}'"))
+    display(spark.sql(f"SELECT transaction_id, is_deleted, deleted_at FROM {SILVER}_test WHERE transaction_id = '{live_id}'"))
 
-# COMMAND ----------
-
-# DBTITLE 1,Silver Layer Delivery Report: UK Price Paid Data
-# MAGIC %md
-# MAGIC # Silver Layer Delivery Report: UK Price Paid Data
-# MAGIC
-# MAGIC ## Executive summary
-# MAGIC
-# MAGIC The silver layer for UK Price Paid Data (PPD) was rebuilt from bronze into `workspace.property.silver_ppd` and now holds **1,085,447 property transactions — one row per transaction ID, with no duplicates**. Data-quality enforcement is working as designed: no rows were quarantined, 2,742 rows (about 0.25% of silver) carry a soft warning for a missing postcode, and 1,408 delete records are tracked as tombstones. Soft-delete integrity holds end to end: no deleted transaction appears as live in silver, an older replayed file cannot resurrect a deleted sale, and a newer delete correctly soft-deletes a live transaction.
-# MAGIC
-# MAGIC ## How the silver layer is built
-# MAGIC
-# MAGIC * **Defensive parsing and rule-based triage.** Bronze rows are parsed with tolerant casts (price, transfer date) and normalized postcodes, then checked against four hard rules — a usable transaction ID, a positive price, a valid transfer date, and a known property type. A hard-rule failure sends the row to the quarantine table with its reasons recorded; a missing postcode is a soft rule that keeps the row in silver with a data-quality warning. :citation[notebook_cell.f6259a8b-7e78-42bd-9cf1-a1c7417d4716]
-# MAGIC * **One record per transaction, newest wins.** The pipeline runs as a streaming batch job over bronze. Within each batch it keeps the record with the newest load date — preferring the monthly feed over the yearly snapshot on a tie, then the latest ingestion time — and merges into silver so an older load never overwrites a newer row. :citation[notebook_cell.11e4c1ee-f0bc-47f7-b995-3290d253c6a7]
-# MAGIC * **Deletes are enforced with tombstones.** Every delete is recorded in a tombstone table (the latest delete seen for each transaction), and upserts superseded by a newer-or-equal delete are dropped before the merge — preventing a late or replayed file from resurrecting a deleted sale. :citation[notebook_cell.11e4c1ee-f0bc-47f7-b995-3290d253c6a7]
-# MAGIC
-# MAGIC ## Data quality snapshot
-# MAGIC
-# MAGIC The validation queries confirm the full dataset landed cleanly:
-# MAGIC
-# MAGIC :::{embed}
-# MAGIC notebook-output/v1/cell/a3959091-0a5c-47ea-96c3-fe699542107d/result/0
-# MAGIC :::
-# MAGIC
-# MAGIC | Check | Result |
-# MAGIC | --- | --- |
-# MAGIC | Quarantined rows | 0 |
-# MAGIC | Tombstoned transactions | 1,408 |
-# MAGIC | Rows with data-quality warnings | 2,742 (about 0.25% of rows) |
-# MAGIC | Tombstoned IDs still live in silver | 0 |
-# MAGIC
-# MAGIC The zero row-count in the last check means every tombstoned transaction that exists in silver is flagged as deleted — no deleted sale is presented as live. :citation[notebook_cell.a3959091-0a5c-47ea-96c3-fe699542107d]
-# MAGIC
-# MAGIC ## Soft-delete integrity tests
-# MAGIC
-# MAGIC Two tests ran against cloned copies of the silver and tombstone tables to prove the delete semantics in isolation:
-# MAGIC
-# MAGIC * **Test A — an older file cannot resurrect a deleted sale.** A replayed file with an older load date (2026-12-01) tried to re-insert a transaction that had already been deleted. The tombstone anti-join blocked it, and zero rows were resurrected. :citation[notebook_cell.5f9a395c-3312-4f3e-86df-20c8f727fe16]
-# MAGIC
-# MAGIC :::{embed}
-# MAGIC notebook-output/v1/cell/5f9a395c-3312-4f3e-86df-20c8f727fe16/result/0
-# MAGIC :::
-# MAGIC
-# MAGIC * **Test B — a newer delete soft-deletes a live transaction.** A delete with a newer load date (2026-12-10) arrived for a transaction that was live in silver. The transaction was correctly soft-deleted — flagged `is_deleted` with a deletion timestamp — rather than removed. :citation[notebook_cell.5f9a395c-3312-4f3e-86df-20c8f727fe16]
-# MAGIC
-# MAGIC :::{embed}
-# MAGIC notebook-output/v1/cell/5f9a395c-3312-4f3e-86df-20c8f727fe16/result/1
-# MAGIC :::
-# MAGIC
-# MAGIC ## Conclusion
-# MAGIC
-# MAGIC The silver layer is complete and healthy: 1,085,447 unique transactions, a clean quarantine (0 rows), enforced deletes via 1,408 tombstones, and both integrity tests passing. The only residual data-quality gap is the 2,742 rows missing a postcode (about 0.25%), which are retained with warnings rather than discarded. As new monthly files arrive, the same validation checks should be rerun to confirm quarantine volume, warning share, and tombstone enforcement stay within these baselines.
+    spark.sql(f"DROP TABLE IF EXISTS {SILVER}_test")
+    spark.sql(f"DROP TABLE IF EXISTS {TOMBSTONES}_test")
