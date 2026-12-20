@@ -41,3 +41,12 @@ Land Registry (HTTP) -> extractor (Python, OAuth login) -> Unity Catalog Volume 
 
 Contains HM Land Registry data (c) Crown copyright and database right.
 Licensed under the Open Government Licence v3.0.
+
+## Automation and quality
+
+- **Refresh job as code.** `databricks.yml` and `resources/uk_property_refresh.yml` define a Databricks Asset Bundle with one job: bronze, then silver (Price Paid and HPI in parallel), then gold. It runs on serverless compute. Deploy and run with `databricks bundle deploy` and `databricks bundle run uk_property_refresh`.
+- **Job-safe notebooks.** Notebooks never drop tables or checkpoints. Destructive rebuilds live in `00_reset_rebuild` and need a typed confirmation.
+- **Reconciliation gate.** The gold task fails if gold sales differ from non-deleted silver rows.
+- **dbt layer.** `dbt_project/` rebuilds the gold models with a seed, a macro and tests (not-null, accepted values, grain uniqueness, join coverage, reconciliation). Output matches the notebook build exactly.
+- **CI.** GitHub Actions runs ruff, pytest (extractor logic and the source config) and `dbt parse` on every push.
+- **Not automated yet.** Extraction runs from a laptop with a browser login, because Databricks Free Edition restricts outbound internet from jobs. Scheduling and GitHub-triggered deployment are not set up.
