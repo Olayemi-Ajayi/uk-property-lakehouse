@@ -39,3 +39,11 @@ jobs:
         run: pip install dbt-databricks
       - name: Parse dbt project
         run: dbt parse --project-dir dbt_project --profiles-dir dbt_project
+  bicep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint and build Bicep
+        run: |
+          az bicep lint --file azure/main.bicep
+          az bicep build --file azure/main.bicep --stdout > /dev/null
